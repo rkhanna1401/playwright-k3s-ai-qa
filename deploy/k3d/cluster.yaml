@@ -1,0 +1,23 @@
+# k3s cluster in Docker for local runs and CI (ADR 0003).
+#   k3d cluster create --config deploy/k3d/cluster.yaml
+#   k3d cluster delete qa
+apiVersion: k3d.io/v1alpha5
+kind: Simple
+metadata:
+  name: qa
+servers: 1
+agents: 0
+image: rancher/k3s:v1.35.5-k3s1
+options:
+  k3d:
+    wait: true
+    timeout: "300s"
+  k3s:
+    extraArgs:
+      # No Ingress is used (ADR 0005), so the bundled Traefik controller is not needed.
+      - arg: --disable=traefik
+        nodeFilters:
+          - server:*
+  kubeconfig:
+    updateDefaultKubeconfig: true
+    switchCurrentContext: true

@@ -1,0 +1,20 @@
+{{- if .Values.juiceShop.enabled }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: juice-shop
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "qa-stack.juiceShop.labels" . | nindent 4 }}
+spec:
+  # ClusterIP: reachable only inside the cluster as http://juice-shop:{{ .Values.juiceShop.service.port }}.
+  # Locally, use kubectl port-forward. Never NodePort, LoadBalancer or Ingress (ADR 0005).
+  type: ClusterIP
+  selector:
+    {{- include "qa-stack.juiceShop.selectorLabels" . | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ .Values.juiceShop.service.port }}
+      targetPort: http
+      protocol: TCP
+{{- end }}

@@ -1,0 +1,71 @@
+{{- if .Values.juiceShop.enabled }}
+{{- $js := .Values.juiceShop }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: juice-shop
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "qa-stack.juiceShop.labels" . | nindent 4 }}
+spec:
+  # One replica on purpose: Juice Shop keeps its data in SQLite inside the pod. Two replicas would give
+  # each test a different database depending on which pod answered.
+  replicas: 1
+  # Recreate, not RollingUpdate: never two instances (two databases) at the same time.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "qa-stack.juiceShop.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "qa-stack.juiceShop.labels" . | nindent 8 }}
+    spec:
+      # The app never calls the Kubernetes API, so it gets no API token.
+      automountServiceAccountToken: false
+      # Do not inject other services' host/port variables into the environment.
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        # The image's own non-root user.
+        runAsUser: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: juice-shop
+          image: "{{ $js.image.repository }}:{{ $js.image.tag }}"
+          imagePullPolicy: {{ $js.image.pullPolicy | default "IfNotPresent" }}
+          ports:
+            - name: http
+              containerPort: 3000
+              protocol: TCP
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+            # Not read-only: Juice Shop writes its SQLite database and logs inside the container.
+            readOnlyRootFilesystem: false
+          # Startup: the first boot builds the database and can take a minute on a small node.
+          # Readiness gates traffic (tests wait on it through `kubectl rollout status`).
+          # Liveness is lenient: a restart wipes all test data, so only a truly hung pod is restarted.
+          startupProbe:
+            httpGet:
+              path: /
+              port: http
+            periodSeconds: 5
+            failureThreshold: 36
+          readinessProbe:
+            httpGet:
+              path: /rest/admin/application-version
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+          livenessProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 20
+            failureThreshold: 6
+          resources:
+            {{- toYaml $js.resources | nindent 12 }}
+{{- end }}

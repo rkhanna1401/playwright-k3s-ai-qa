@@ -1,0 +1,11 @@
+# The build context is the repo root. Send only what the Dockerfile copies: a smaller context builds faster,
+# and secrets or local state can never end up in an image layer.
+*
+!pyproject.toml
+!uv.lock
+!.python-version
+!README.md
+!src/
+!tests/
+**/__pycache__
+**/*.py[cod]

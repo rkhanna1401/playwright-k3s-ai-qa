@@ -1,0 +1,74 @@
+[project]
+name = "playwright-k3s-ai-qa"
+version = "0.1.0"
+description = "Playwright + Python test framework on k3s with AI failure triage and MCP"
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+authors = [{ name = "Rishi" }]
+dependencies = [
+    "allure-pytest>=2.16.2",
+    "axe-playwright-python>=0.1.10",
+    "kubernetes>=37.0.3",
+    "mcp>=2.3.0",
+    "playwright==1.66.0",
+    "pydantic>=2.14.4",
+    "pydantic-settings>=2.16.4",
+    "pytest>=9.2.0",
+    "pytest-playwright>=0.10.0",
+    "pytest-xdist>=3.9.0",
+]
+
+[dependency-groups]
+dev = [
+    "ruff>=0.17.8",
+]
+load = [
+    "locust>=2.48.0",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/qa_framework", "src/qa_mcp"]
+
+[project.entry-points.pytest11]
+qa_sharding = "qa_framework.plugins.sharding"
+
+[project.optional-dependencies]
+anthropic = [
+    "anthropic>=2.22.0",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = [
+  "--strict-markers",
+  "--tracing=retain-on-failure",
+  "--video=retain-on-failure",
+  "--screenshot=only-on-failure",
+  "--output=artifacts/test-results",
+  "--alluredir=artifacts/allure-results",
+]
+markers = [
+  "e2e: functional end-to-end UI flows",
+  "api: API and API+UI hybrid tests",
+  "mobile: mobile web emulation",
+  "security: security checks against Juice Shop",
+  "performance: web vitals and timing budgets",
+  "ai_demo: deliberately failing test that shows AI triage",
+]
+filterwarnings = [
+  # Raised by pytest-playwright's own base_url fallback fixture, not by this project; remove once fixed upstream.
+  "ignore:Session-scoped fixtures defined as instance methods:pytest.PytestRemovedIn10Warning",
+]
+
+[tool.ruff]
+line-length = 110
+target-version = "py312"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM", "PT", "S"]
+ignore = ["S101"]  # assert is how pytest works

@@ -1,0 +1,9 @@
+apiVersion: v2
+name: qa-stack
+description: OWASP Juice Shop as the app under test, plus the Playwright test runner (ADR 0004, 0005)
+type: application
+# Chart version: bump when templates or values change.
+version: 0.1.0
+# App version: the Juice Shop release deployed by default (values.yaml juiceShop.image.tag).
+appVersion: "v20.5.0"
+kubeVersion: ">=1.30.0-0"

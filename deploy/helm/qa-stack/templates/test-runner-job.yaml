@@ -1,0 +1,136 @@
+{{- if .Values.testRunner.enabled }}
+{{- $tr := .Values.testRunner }}
+{{- $image := printf "%s:%s" $tr.image.repository $tr.image.tag }}
+# The test suite as a Kubernetes Indexed Job (ADR 0004). Run it with:
+#   helm test {{ .Release.Name }} -n {{ .Release.Namespace }} --timeout 30m --logs
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ .Release.Name }}-tests
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "qa-stack.testRunner.labels" . | nindent 4 }}
+  annotations:
+    # A test run is an action, not desired state: `helm test` creates this Job; install and upgrade do not.
+    "helm.sh/hook": test
+    # Remove the previous run only when a new one starts, so the last run's pods and logs stay readable.
+    "helm.sh/hook-delete-policy": before-hook-creation
+spec:
+  # Indexed: every pod gets JOB_COMPLETION_INDEX (0..shards-1); the sharding plugin keeps that slice of tests.
+  completionMode: Indexed
+  completions: {{ $tr.shards }}
+  parallelism: {{ $tr.shards }}
+  # A failed shard is not retried (test failures are real results, not flakes to hide) and does not stop
+  # the other shards: every index runs to the end, then the Job reports Failed if any index failed.
+  backoffLimitPerIndex: 0
+  podFailurePolicy:
+    rules:
+      # Node drain or preemption is not a test result: start the pod again without using up the retry budget.
+      - action: Ignore
+        onPodConditions:
+          - type: DisruptionTarget
+      # pytest exit 3 (internal error) or 4 (usage error) would fail the same way in every shard: stop all.
+      - action: FailJob
+        onExitCodes:
+          containerName: pytest
+          operator: In
+          values: [3, 4]
+  activeDeadlineSeconds: {{ $tr.activeDeadlineSeconds }}
+  template:
+    metadata:
+      labels:
+        {{- include "qa-stack.testRunner.labels" . | nindent 8 }}
+    spec:
+      restartPolicy: Never
+      # Tests talk to Juice Shop over HTTP only; they need no Kubernetes API access.
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: {{ $tr.uid }}
+        runAsGroup: {{ $tr.uid }}
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        # hostPath directories are created owned by root. This step creates this shard's results folder for
+        # the test user; it is the only root process and holds a single capability (CHOWN). The owner is
+        # changed last: once root no longer owns the folder, changing its mode would also need FOWNER.
+        - name: prepare-results
+          image: {{ $image }}
+          imagePullPolicy: {{ $tr.image.pullPolicy }}
+          command: ["sh", "-c", 'd="/results/$RUN_ID/shard-$JOB_COMPLETION_INDEX" && mkdir -p "$d" && chown {{ $tr.uid }}:{{ $tr.uid }} "$d"']
+          env:
+            - name: RUN_ID
+              value: {{ $tr.runId | quote }}
+          securityContext:
+            runAsUser: 0
+            runAsNonRoot: false
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+              add: ["CHOWN"]
+          volumeMounts:
+            - name: results
+              mountPath: /results
+      containers:
+        - name: pytest
+          image: {{ $image }}
+          imagePullPolicy: {{ $tr.image.pullPolicy }}
+          # The image's entrypoint is pytest; these are its arguments.
+          args:
+            {{- range $tr.browsers }}
+            - --browser={{ . }}
+            {{- end }}
+            - --junitxml=artifacts/junit.xml
+            {{- range $tr.pytestArgs }}
+            - {{ . | quote }}
+            {{- end }}
+          env:
+            - name: RUN_MODE
+              value: cluster
+            # The Service name resolves through cluster DNS: no tunnel, no port-forward.
+            - name: BASE_URL
+              value: "http://juice-shop:{{ .Values.juiceShop.service.port }}"
+            - name: SHARD_TOTAL
+              value: {{ $tr.shards | quote }}
+            - name: RUN_ID
+              value: {{ $tr.runId | quote }}
+            # The root filesystem is read-only; browsers write profiles and caches under HOME.
+            - name: HOME
+              value: /tmp
+            {{- range $name, $value := $tr.env }}
+            - name: {{ $name }}
+              value: {{ $value | quote }}
+            {{- end }}
+          resources:
+            {{- toYaml $tr.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            # Each shard writes junit.xml, Allure results, traces and videos to its own folder of the run.
+            - name: results
+              mountPath: /app/artifacts
+              subPathExpr: $(RUN_ID)/shard-$(JOB_COMPLETION_INDEX)
+            - name: tmp
+              mountPath: /tmp
+            # Chromium shares rendering memory through /dev/shm. Containers get 64 MiB by default, too little
+            # for a browser: pages crash with "Target closed". A memory-backed volume replaces it.
+            - name: dshm
+              mountPath: /dev/shm
+      volumes:
+        # A folder on the node. In k3d the node is a container, so results are copied out with `docker cp`
+        # (scripts/run_in_cluster.py). Clusters without node access would use a PVC or object storage instead.
+        - name: results
+          hostPath:
+            path: {{ $tr.results.hostPath }}
+            type: DirectoryOrCreate
+        - name: tmp
+          emptyDir: {}
+        - name: dshm
+          emptyDir:
+            medium: Memory
+            sizeLimit: {{ $tr.shmSize }}
+{{- end }}

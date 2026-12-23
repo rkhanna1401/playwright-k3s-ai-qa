@@ -1,0 +1,35 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+*.egg-info/
+.ruff_cache/
+.pytest_cache/
+
+# Secrets and local state (ADR 0006)
+.env
+.auth/
+*storage_state*.json
+kubeconfig*
+
+# Test output (ADR 0007)
+artifacts/
+test-results/
+allure-results/
+allure-report/
+playwright-report/
+*.zip
+*.har
+
+# Editors and OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Personal local notes (cluster commands etc.), never published
+notes/
+
+# Personal AI-assistant instructions; AGENTS.md is the shared, tool-neutral guide
+CLAUDE.md
+.claude/settings.local.json

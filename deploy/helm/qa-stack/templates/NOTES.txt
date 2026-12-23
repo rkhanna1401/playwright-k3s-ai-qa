@@ -1,0 +1,14 @@
+qa-stack {{ .Chart.Version }} installed in namespace {{ .Release.Namespace }}.
+{{- if .Values.juiceShop.enabled }}
+
+Juice Shop {{ .Values.juiceShop.image.tag }} (in-cluster URL: http://juice-shop:{{ .Values.juiceShop.service.port }})
+
+  Wait until it is ready:
+    kubectl -n {{ .Release.Namespace }} rollout status deploy/juice-shop --timeout=180s
+
+  Open it locally (keep the command running):
+    kubectl -n {{ .Release.Namespace }} port-forward svc/juice-shop 3000:{{ .Values.juiceShop.service.port }}
+    then browse http://localhost:3000
+
+  Juice Shop is deliberately vulnerable: keep it on ClusterIP, never expose it.
+{{- end }}

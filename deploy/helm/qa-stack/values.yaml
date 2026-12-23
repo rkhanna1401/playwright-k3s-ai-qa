@@ -1,0 +1,58 @@
+# Default values for qa-stack. Override per environment with -f or --set; the shape is checked by
+# values.schema.json before anything is rendered.
+
+juiceShop:
+  enabled: true
+  image:
+    repository: bkimminich/juice-shop
+    # Pinned: a new Juice Shop release can change pages the tests rely on (ADR 0005).
+    tag: v20.5.0
+    pullPolicy: IfNotPresent
+  service:
+    # ClusterIP only. Juice Shop is deliberately vulnerable: never expose it outside the cluster.
+    port: 3000
+  # Requests are what the scheduler reserves; the memory limit stops a leak from starving the node.
+  # Measured idle use is about 200 MiB; tests push it higher.
+  resources:
+    requests:
+      cpu: 250m
+      memory: 256Mi
+    limits:
+      memory: 768Mi
+  # Only pods in the release namespace may connect (the test runner and browser server live there).
+  networkPolicy:
+    enabled: true
+
+# The test suite as an Indexed Job, started with `helm test <release>` (ADR 0004).
+testRunner:
+  enabled: true
+  image:
+    # Built from docker/Dockerfile. Locally: `k3d image import qa-runner:dev -c qa`; CI uses the commit SHA.
+    repository: qa-runner
+    tag: dev
+    # IfNotPresent, so the node uses the imported image and never tries a registry for it.
+    pullPolicy: IfNotPresent
+  # Number of pods. Each one runs one slice of the tests with one browser process at a time.
+  shards: 2
+  # Every test runs once per browser; the sharding spreads those runs across the pods.
+  browsers: [chromium]
+  # Extra pytest arguments, e.g. ["-m", "e2e"] or ["-k", "checkout"].
+  pytestArgs: []
+  # Names this run's results folder; scripts/run_in_cluster.py sets a timestamp.
+  runId: manual
+  # The whole run is stopped after this, whatever state the shards are in.
+  activeDeadlineSeconds: 1800
+  # pwuser in the Playwright image.
+  uid: 1001
+  # Sized for one browser plus pytest; check real use with `kubectl -n qa top pod` during a run.
+  resources:
+    requests:
+      cpu: 500m
+      memory: 768Mi
+    limits:
+      memory: 1536Mi
+  shmSize: 1Gi
+  results:
+    hostPath: /var/lib/qa-results
+  # Extra settings for the tests (ADR 0006), e.g. {EXPECT_TIMEOUT_MS: "15000"}. No secrets here.
+  env: {}
