@@ -10,19 +10,37 @@ suite inside it and publish the results.
 
 ## Decision
 
-`ci.yml` on GitHub-hosted `ubuntu-latest`, on push and pull request:
+`ci.yml` on GitHub-hosted `ubuntu-latest`, on push to `main`, on pull requests (both skip Markdown-only and
+`docs/` changes) and on manual dispatch with shard, browser and pytest inputs. Two jobs:
 
-1. **Quality**: `ruff check`, `ruff format --check`, `pytest --collect-only`.
-2. **Build**: build the test-runner image; scan it with **Trivy** (fail on critical vulnerabilities).
-3. **Deploy**: create the k3d cluster, import the image, `helm upgrade --install` Juice Shop and the test Job.
-4. **Test**: wait for the Indexed Job; collect `artifacts/` through the k3d host volume.
-5. **Report**: merge shard results, build Allure, upload artifacts, write the job summary with AI triage.
-6. **Tear down**: delete the cluster.
+1. **`quality`** (about a minute): `ruff check`, `ruff format --check`, `pytest --collect-only`,
+   `helm lint --strict` and a chart render, which also enforces `values.schema.json`.
+2. **`cluster-tests`**, only if `quality` passes, so a typo never spends a full cluster run:
+   1. Build the test-runner image with Buildx, caching layers in the GitHub Actions cache.
+   2. Scan it with **Trivy** (official image, pinned by digest) for critical vulnerabilities that have a fix.
+      A finding does not skip the tests; the run fails at the end, so both results are reported.
+   3. Install k3d from its release with checksum verification, create the cluster from
+      `deploy/k3d/cluster.yaml` (the same file developers use) and import the image.
+   4. Run `scripts/run_in_cluster.py`, the same script developers run: it installs the chart, starts the
+      sharded Job with `helm test`, copies results from the node with `docker cp` and writes a results table
+      and the failed tests to the job summary.
+   5. Always upload junit, Allure results, traces and videos as a workflow artifact; on failure print pods,
+      the Job, events and Juice Shop logs; delete the cluster.
+
+Supporting rules:
+
+- `permissions: contents: read`; checkout does not keep credentials.
+- A newer push to the same branch cancels the older run (`concurrency`).
+- Actions are pinned to full commit SHAs with the release named in a comment, because a tag can be moved to
+  different code. Dependabot proposes updates weekly.
 
 Additional workflows: `agent.yml` (ADR 0009) and an optional manual `eks.yml` (ADR 0003).
 
 ## Consequences
 
-- Every push validates the full Kubernetes path.
-- Cluster creation adds a few minutes per run; image caching reduces it.
-- Actions are pinned to major versions; pinning to commit SHAs is a later hardening step.
+- Every push validates the full Kubernetes path, with the same cluster file and script as a workstation.
+- A run takes several minutes, most of it building and importing a ~3 GB image; the layer cache shortens
+  builds when only tests change.
+- The Allure HTML report and the AI triage section of the summary are added with the reporting module
+  (ADR 0007, 0008); until then the raw Allure results are in the uploaded artifact.
+- Juice Shop is pulled from Docker Hub inside the cluster; anonymous pull limits could slow a run.

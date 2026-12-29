@@ -23,7 +23,7 @@ Use **Playwright for Python** with **pytest** and **pytest-playwright**.
 | Console / events | CDP or BiDi listeners | `page.on("console")`, `page.on("request")`, all engines |
 | Failure evidence | Custom screenshot listener | Trace (DOM snapshots, network, console, timeline) + video + screenshot |
 | API testing | Separate library (e.g. RestAssured) | `APIRequestContext`, sharing cookies with the browser |
-| Mobile web | Chrome device metrics via CDP | `devices[...]` presets, touch, geolocation, permissions, offline, all engines |
+| Mobile web | Chrome device metrics via CDP | `devices[...]` presets with touch and mobile user agent on Chromium and WebKit (Firefox has no mobile mode); geolocation, permissions and offline emulation |
 | Safari engine | Requires macOS | WebKit on Linux, so it runs in a Kubernetes pod |
 | Locators | `By` / PageFactory | Role, label and text locators (`get_by_role`) |
 | Drivers | Selenium Manager | Browsers pinned to the library version; no driver binaries |
@@ -40,5 +40,7 @@ Use **Playwright for Python** with **pytest** and **pytest-playwright**.
 
 - A small sharding plugin is needed because Python has no `--shard` (ADR 0004).
 - Visual regression is out of scope; if needed, use a pytest plugin or a small TypeScript suite.
+- Mobile web tests pair each device profile with its real engine (iPhone with WebKit, Pixel with Chromium)
+  and drop impossible pairs at collection; Firefox has no mobile mode.
 - Documented limits: mobile web is emulated (native apps need Appium), WebKit is not branded Safari, and there
   is no Grid-style session queue for autoscaling.

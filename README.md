@@ -20,7 +20,7 @@ GitHub Actions (ubuntu-latest)            or        any host with Docker
      ├─ Test runner               Indexed Job, N pods = N shards       (ADR 0004)
      │    image FROM mcr.microsoft.com/playwright/python:v1.66.0-noble
      ├─ Browser server (optional) playwright run-server + HPA          (ADR 0004)
-     └─ artifacts → host volume → Allure report + traces + AI triage   (ADR 0007, 0008)
+     └─ artifacts → node folder → docker cp → Allure + traces + AI triage (ADR 0007, 0008)
  Agent workflow: coding-agent action + Playwright MCP + qa-mcp        (ADR 0009)
 ```
 

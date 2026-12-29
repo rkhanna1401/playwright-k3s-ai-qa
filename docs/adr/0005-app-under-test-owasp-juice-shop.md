@@ -34,4 +34,11 @@ basket, checkout, an address book and a support chatbot.
   answers before the first test.
 - One replica with the `Recreate` strategy: the database lives in the pod, so two instances would give tests
   two different data sets. A lenient liveness probe avoids restarts that would wipe test data mid-run.
-- Security tests assert on Juice Shop's known weaknesses: a passing test means the weakness was detected.
+- Security tests assert the secure behaviour. Juice Shop's known flaws are marked `known_flaw`, a strict
+  expected failure named by OWASP Top 10 category that only an assertion failure satisfies
+  (`raises=AssertionError`). The suite is then a record of the security posture: a control that breaks
+  fails the run, and so does a flaw that gets fixed, until its marker is removed.
+- Juice Shop runs with its built-in `quiet` configuration (Helm value `juiceShop.config`). Each successful
+  attack solves a challenge, and by default every page then shows the solved challenges, which shifts layout
+  and enters accessibility scans of unrelated tests. `quiet` turns off those notifications, hints and the
+  tutorial; the flaws themselves are unchanged.

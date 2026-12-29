@@ -1,0 +1,17 @@
+{
+  "mcpServers": {
+    "playwright": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "@playwright/mcp@0.0.88",
+        "--browser=chrome",
+        "--isolated",
+        "--storage-state=.mcp/banners-dismissed.json",
+        "--allowed-origins=http://localhost:3000",
+        "--viewport-size=1280x800",
+        "--output-dir=artifacts/mcp"
+      ]
+    }
+  }
+}

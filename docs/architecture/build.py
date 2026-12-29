@@ -407,7 +407,7 @@ def framework_internals() -> Diagram:
         [
             ("e2e", "checkout · axe a11y"),
             ("api", "API + UI hybrid"),
-            ("mobile", "devices · geo · offline"),
+            ("mobile", "phones · touch · layout"),
             ("security", "headers · XSS · authz"),
             ("performance", "web vitals · budgets"),
         ],

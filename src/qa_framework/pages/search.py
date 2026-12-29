@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from urllib.parse import quote
+
 from playwright.sync_api import Locator, Page
 
 # The URL pattern the catalogue loads its products from; tests route it to mock the backend.
@@ -18,8 +20,9 @@ class SearchPage:
         self.paging_status = page.get_by_role("status")
         self.error_message = page.get_by_role("alert")
 
-    def open(self) -> SearchPage:
-        self.page.goto(self.PATH)
+    def open(self, query: str | None = None) -> SearchPage:
+        # The query is URL-encoded, as a browser would send a typed search term.
+        self.page.goto(self.PATH if query is None else f"{self.PATH}?q={quote(query)}")
         return self
 
     def product(self, name: str) -> Locator:

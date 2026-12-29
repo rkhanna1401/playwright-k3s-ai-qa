@@ -56,8 +56,10 @@ def test_catalogue_handles_extreme_product_data(page: Page) -> None:
 @pytest.mark.e2e
 @pytest.mark.xfail(
     strict=True,
+    raises=AssertionError,
     reason="Known defect: a failing product API shows an empty shop with no error message. "
-    "strict=True turns this red once it is fixed, so the marker cannot go stale.",
+    "strict=True turns this red once it is fixed, so the marker cannot go stale; raises=AssertionError "
+    "keeps a timeout or a broken test from counting as the expected failure.",
 )
 def test_catalogue_tells_the_customer_when_products_cannot_load(page: Page) -> None:
     with page.expect_response(PRODUCTS_API) as failed:

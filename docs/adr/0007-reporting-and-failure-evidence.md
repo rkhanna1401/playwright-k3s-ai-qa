@@ -19,5 +19,6 @@ action, network, console, source) that opens in `playwright show-trace` or trace
 ## Consequences
 
 - A failure can be debugged from its trace without re-running the test.
-- Shards write to separate folders (`artifacts/shard-<i>/`) that are merged before the report is built.
+- Shards write to separate folders (`artifacts/cluster/<run id>/shard-<i>/`); their Allure results are merged
+  before the report is built.
 - The Allure command-line tool (Java-based) is needed in CI only.

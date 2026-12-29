@@ -38,3 +38,19 @@ pod logs).
 - The workflow accepts only trusted triggers (repository members) and caps agent turns.
 - Because the tools are exposed over MCP and the conventions live in `AGENTS.md`, switching to another agent
   changes only the agent step of `agent.yml`.
+
+## Implementation notes (Playwright MCP)
+
+- `.mcp.json` registers Playwright MCP as a project server for any MCP client. The package is pinned to an
+  exact release, because an unpinned `npx` would run whatever is newest.
+- It drives the installed Chrome (`--browser=chrome`). Every Playwright MCP release is built on a pre-release
+  of the next Playwright version, so it cannot share the test runner's pinned browsers (ADR 0011); Chrome
+  needs no extra download and is also present on GitHub-hosted runners.
+- `--isolated` keeps the profile in memory: the agent never uses a personal Chrome profile and leaves nothing
+  on disk. `--storage-state=.mcp/banners-dismissed.json` starts it from the same state as the tests (banners
+  dismissed), so it sees the page the tests see; the `quality` CI job fails if that file drifts from
+  `clean_storage_state()`.
+- `--allowed-origins=http://localhost:3000` keeps the browser on the app under test. Playwright documents this
+  as a guard rail, not a security boundary; the boundary remains that Juice Shop is reachable only through a
+  local tunnel or inside the cluster (ADR 0005).
+- Screenshots and other output go to `artifacts/mcp/`, which is git-ignored.

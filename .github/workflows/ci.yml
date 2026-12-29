@@ -1,0 +1,202 @@
+# Every push and pull request runs the whole Kubernetes path on a throwaway k3s cluster (ADR 0010):
+#   quality → build image → scan image → create cluster → tests as a sharded Job → results.
+name: ci
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["**/*.md", "docs/**"]
+  pull_request:
+    paths-ignore: ["**/*.md", "docs/**"]
+  workflow_dispatch:
+    inputs:
+      shards:
+        description: Number of test pods
+        default: "2"
+      browsers:
+        description: Space-separated browsers
+        default: chromium firefox webkit
+      pytest_args:
+        description: Extra pytest arguments, e.g. -m e2e
+        default: ""
+
+# Least privilege: the workflow only reads the repository. Nothing here writes to GitHub.
+permissions:
+  contents: read
+
+# A newer push to the same branch makes the older run pointless: cancel it and save runner minutes.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+# Actions are pinned to a full commit SHA, not a tag: a tag can be moved to malicious code, a SHA cannot.
+# The comment names the release; Dependabot (.github/dependabot.yml) proposes updates.
+jobs:
+  quality:
+    name: Lint, import check, chart check
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.11.19"
+          enable-cache: true
+
+      - name: Install dependencies from uv.lock
+        run: uv sync --frozen --all-groups
+
+      - name: Lint and format
+        run: |
+          uv run ruff check --output-format=github .
+          uv run ruff format --check .
+
+      # Imports every test and fixture without starting a browser: catches broken code in seconds.
+      - name: Collect tests
+        run: uv run pytest --collect-only -q
+
+      # Playwright MCP (.mcp.json) starts from the same browser state as the tests; fail if they drift apart.
+      - name: Check the MCP configuration
+        run: |
+          uv run python - <<'EOF'
+          import json, pathlib
+          from qa_framework.browser.session import clean_storage_state
+          json.loads(pathlib.Path(".mcp.json").read_text())
+          state = json.loads(pathlib.Path(".mcp/banners-dismissed.json").read_text())
+          assert state == clean_storage_state("http://localhost:3000"), "regenerate .mcp/banners-dismissed.json (AGENTS.md)"
+          EOF
+
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v4.3.3
+
+      # values.schema.json is enforced here too, so a bad value fails before any cluster exists.
+      - name: Lint and render the Helm chart
+        run: |
+          helm lint --strict deploy/helm/qa-stack
+          helm template qa deploy/helm/qa-stack -n qa > /dev/null
+
+  cluster-tests:
+    name: Tests in k3s (${{ inputs.shards || '2' }} shards)
+    needs: quality
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      IMAGE: qa-runner:${{ github.sha }}
+      RUN_ID: gh-${{ github.run_id }}-${{ github.run_attempt }}
+      SHARDS: ${{ inputs.shards || '2' }}
+      BROWSERS: ${{ inputs.browsers || 'chromium firefox webkit' }}
+      PYTEST_ARGS: ${{ inputs.pytest_args || '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The runner image, its tar export and the copy inside the cluster node need about 10 GB.
+      # Removing preinstalled SDKs this project never uses frees more than that in seconds.
+      - name: Free disk space
+        run: |
+          df -h / | tail -1
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup
+          df -h / | tail -1
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      # Layer cache in GitHub's cache service: when only tests change, the dependency layer is reused.
+      - name: Build the test-runner image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: docker/Dockerfile
+          tags: ${{ env.IMAGE }}
+          load: true
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      # The scanner runs from its official image, pinned by digest. A finding does not stop the tests:
+      # both results are reported, and the last step fails the run if the scan failed.
+      - name: Scan the image for critical vulnerabilities
+        id: scan
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
+            aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 \
+            image --scanners vuln --severity CRITICAL --ignore-unfixed --exit-code 1 --no-progress \
+            "$IMAGE" | tee trivy.txt
+        # --ignore-unfixed: report only vulnerabilities that have a fix to install.
+
+      - name: Install k3d (checksum verified)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download v5.9.0 -R k3d-io/k3d -p k3d-linux-amd64 -p checksums.txt
+          grep ' k3d-linux-amd64$' checksums.txt | sha256sum -c -
+          sudo install k3d-linux-amd64 /usr/local/bin/k3d
+          k3d version
+
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v4.3.3
+
+      # Same cluster definition as on a workstation: CI proves the setup developers use.
+      - name: Create the k3s cluster
+        run: |
+          k3d cluster create --config deploy/k3d/cluster.yaml
+          kubectl get nodes
+
+      - name: Import the image into the cluster
+        run: k3d image import "$IMAGE" -c qa
+
+      # The same script developers run locally: install Juice Shop, run the sharded Job, copy results out,
+      # and write the results table to this run's summary page.
+      - name: Run the tests as a sharded Job
+        run: |
+          browser_args=()
+          for b in $BROWSERS; do browser_args+=(--browser "$b"); done
+          read -ra extra <<< "$PYTEST_ARGS"
+          python3 scripts/run_in_cluster.py --no-build --image "$IMAGE" --run-id "$RUN_ID" \
+            --shards "$SHARDS" "${browser_args[@]}" --timeout 30m -- "${extra[@]}"
+
+      - name: Cluster diagnostics
+        if: failure()
+        run: |
+          kubectl -n qa get pods -o wide || true
+          kubectl -n qa describe job qa-tests || true
+          kubectl -n qa get events --sort-by=.lastTimestamp | tail -40 || true
+          kubectl -n qa logs deploy/juice-shop --tail=100 || true
+
+      - name: Upload results (junit, Allure, traces, videos)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-results-${{ env.RUN_ID }}
+          path: artifacts/cluster/
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Report the image scan
+        if: always() && steps.scan.outcome != 'skipped'
+        run: |
+          {
+            echo "### Image scan: ${{ steps.scan.outcome }}"
+            echo "<details><summary>Critical vulnerabilities with a fix available</summary>"
+            echo
+            echo '```'
+            cat trivy.txt 2>/dev/null || echo "no scan output"
+            echo '```'
+            echo "</details>"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Fail if the image scan failed
+        if: steps.scan.outcome == 'failure'
+        run: |
+          echo "::error::The image has critical vulnerabilities with a fix available; see the summary."
+          exit 1
+
+      - name: Delete the cluster
+        if: always()
+        run: k3d cluster delete qa || true

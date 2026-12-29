@@ -40,6 +40,11 @@ spec:
             - name: http
               containerPort: 3000
               protocol: TCP
+          env:
+            # Juice Shop reads config/<NODE_ENV>.yml. "quiet" turns off solved-challenge notifications, hints
+            # and the tutorial: CTF scaffolding that every attack test would otherwise add to every page.
+            - name: NODE_ENV
+              value: {{ $js.config | quote }}
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:

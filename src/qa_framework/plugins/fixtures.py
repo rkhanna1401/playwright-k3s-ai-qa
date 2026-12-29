@@ -135,3 +135,42 @@ def logged_in_context(
 @pytest.fixture
 def logged_in_page(logged_in_context: BrowserContext) -> Page:
     return logged_in_context.new_page()
+
+
+# --- mobile web emulation -------------------------------------------------------------------------
+
+# One phone per mobile engine, with the engine its Playwright device profile names: iPhone -> WebKit
+# (Safari), Pixel -> Chromium (Chrome). Firefox has no mobile mode.
+PHONES = {"iPhone 15": "webkit", "Pixel 7": "chromium"}
+
+
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    """Drop phone/browser pairs that cannot exist (an iPhone on Chromium) before any test runs, so reports
+    are not filled with skips. ``--browser chromium --browser webkit`` covers both phones."""
+    keep, drop = [], []
+    for item in items:
+        params = getattr(getattr(item, "callspec", None), "params", {})
+        phone, browser = params.get("phone_page"), params.get("browser_name")
+        (drop if phone and browser and PHONES.get(phone) != browser else keep).append(item)
+    if drop:
+        items[:] = keep
+        config.hook.pytest_deselected(items=drop)
+
+
+@pytest.fixture
+def phone_page(
+    request: pytest.FixtureRequest,
+    playwright: Playwright,
+    browser_name: str,
+    browser_context_args: dict[str, Any],
+    new_context: Callable[..., BrowserContext],
+) -> Page:
+    """A page emulating the phone given as this fixture's parameter: screen size, pixel density, touch,
+    mobile user agent. Use with ``@pytest.mark.parametrize("phone_page", PHONES, indirect=True)``."""
+    device = dict(playwright.devices[request.param])
+    engine = device.pop("default_browser_type")
+    # Guards PHONES against a profile change in a future Playwright release.
+    assert engine == PHONES[request.param] == browser_name, (request.param, engine, browser_name)
+    # Settings already given for every context (e.g. --device on the command line) keep their value.
+    device = {key: value for key, value in device.items() if key not in browser_context_args}
+    return new_context(**device).new_page()

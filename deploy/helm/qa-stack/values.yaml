@@ -8,6 +8,9 @@ juiceShop:
     # Pinned: a new Juice Shop release can change pages the tests rely on (ADR 0005).
     tag: v20.5.0
     pullPolicy: IfNotPresent
+  # Built-in configuration (config/<name>.yml in the image). quiet: no solved-challenge notifications,
+  # hints or tutorial, so attack tests do not change the pages other tests see. The flaws stay the same.
+  config: quiet
   service:
     # ClusterIP only. Juice Shop is deliberately vulnerable: never expose it outside the cluster.
     port: 3000

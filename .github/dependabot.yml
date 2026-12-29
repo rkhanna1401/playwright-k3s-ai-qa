@@ -1,0 +1,11 @@
+# Workflows pin actions to commit SHAs (ci.yml); Dependabot opens a pull request when a new release exists,
+# so pinning does not mean falling behind on security fixes.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]

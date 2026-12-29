@@ -16,6 +16,7 @@ docs/architecture/        Diagrams as code (build.py → svg, png, architecture.
 src/qa_framework/
   config.py               All settings, typed (RUN_MODE, BROWSER, BASE_URL, AI_*)   ADR 0006
   readiness.py            Waits for the app before the first test                    ADR 0005
+  security.py             Attack payloads, known_flaw marker                         ADR 0005
   data.py                 Test-data factories (unique users per test)
   browser/                Context state: banners dismissed, API-session login
   pages/                  Page objects (role-based locators, no waits)
@@ -62,6 +63,19 @@ uv run python scripts/run_in_cluster.py --no-build             # reuse the image
 - Every test has exactly one marker from `pyproject.toml` (`e2e`, `api`, `mobile`, `security`, `performance`).
 - No secrets, emails or passwords in code. Generate test users; read keys from settings.
 - Page objects return data or other page objects; assertions live in tests.
+- Security tests assert the secure behaviour. A known flaw of the app is marked
+  `@known_flaw("<OWASP category>", "<what is wrong>")` from `qa_framework.security`, never a bare xfail.
+  Any xfail must be `strict=True, raises=AssertionError`.
+- Mobile web tests use the `phone_page` fixture parametrized over `PHONES`; each phone runs only on its
+  own engine (iPhone on WebKit, Pixel on Chromium), so run `--browser chromium --browser webkit`.
+
+## Exploring the app with Playwright MCP
+
+`.mcp.json` gives MCP clients a Playwright browser limited to `http://localhost:3000` (start the tunnel first).
+Use it to read the accessibility tree before writing locators: call `browser_wait_for` for content to load,
+then `browser_snapshot`, and use the roles and names it shows. Tests never call MCP; they use the framework.
+If `clean_storage_state()` changes, regenerate the MCP state file:
+`uv run python -c "import json; from qa_framework.browser.session import clean_storage_state as s; print(json.dumps(s('http://localhost:3000'), indent=2))" > .mcp/banners-dismissed.json`
 
 ## Rules for agents
 

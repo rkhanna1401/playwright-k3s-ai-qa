@@ -15,6 +15,7 @@ artifacts/cluster/<run id>/ and merge the Allure results. The exit code is the J
 
 import argparse
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -48,15 +49,41 @@ def parse_args() -> argparse.Namespace:
 
 
 def summarise(run_dir: Path) -> None:
-    totals = dict.fromkeys(("tests", "failures", "errors", "skipped"), 0)
+    """Print shard counts; inside GitHub Actions also write them, and the failed tests, to the job summary."""
+    keys = ("tests", "failures", "errors", "skipped")
+    totals = dict.fromkeys(keys, 0)
+    rows, failed = [], []
     for junit in sorted(run_dir.glob("shard-*/junit.xml")):
         suite = ET.parse(junit).getroot()
         suite = suite if suite.tag == "testsuite" else suite.find("testsuite")
-        counts = {k: int(suite.get(k, 0)) for k in totals}
-        print(f"  {junit.parent.name}: " + ", ".join(f"{v} {k}" for k, v in counts.items()))
+        counts = {k: int(suite.get(k, 0)) for k in keys}
+        rows.append((junit.parent.name, counts))
         for k, v in counts.items():
             totals[k] += v
-    print("  total:   " + ", ".join(f"{v} {k}" for k, v in totals.items()))
+        for case in suite.iter("testcase"):
+            problem = case.find("failure") if case.find("failure") is not None else case.find("error")
+            if problem is not None:
+                message = ((problem.get("message") or "").splitlines() or [""])[0][:150]
+                failed.append((f"{case.get('classname')}::{case.get('name')}", message))
+    for name, counts in [*rows, ("total", totals)]:
+        print(f"  {name + ':':9}" + ", ".join(f"{v} {k}" for k, v in counts.items()))
+
+    summary = os.getenv("GITHUB_STEP_SUMMARY")
+    if not summary:
+        return
+    lines = [
+        f"### Tests in cluster: run `{run_dir.name}`",
+        "",
+        "| Shard | " + " | ".join(keys) + " |",
+        "|---" * (len(keys) + 1) + "|",
+    ]
+    lines += [f"| {n} | " + " | ".join(str(c[k]) for k in keys) + " |" for n, c in rows]
+    lines.append("| **total** | " + " | ".join(f"**{totals[k]}**" for k in keys) + " |")
+    lines += ["", "`skipped` includes expected failures (xfail)."]
+    if failed:
+        lines += ["", "#### Failed", ""] + [f"- `{name}`: {msg}" for name, msg in failed]
+    with open(summary, "a", encoding="utf-8") as fh:
+        fh.write("\n".join(lines) + "\n")
 
 
 def collect(args: argparse.Namespace) -> Path:
