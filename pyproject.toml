@@ -1,15 +1,12 @@
 [project]
 name = "playwright-k3s-ai-qa"
 version = "0.1.0"
-description = "Playwright + Python test framework on k3s with AI failure triage and MCP"
+description = "Playwright + Python tests on k3s with AI failure triage"
 readme = "README.md"
 requires-python = ">=3.12,<3.13"
 authors = [{ name = "Rishi" }]
 dependencies = [
-    "allure-pytest>=2.16.2",
     "axe-playwright-python>=0.1.10",
-    "kubernetes>=37.0.3",
-    "mcp>=2.3.0",
     "playwright==1.66.0",
     "pydantic>=2.14.4",
     "pydantic-settings>=2.16.4",
@@ -22,16 +19,13 @@ dependencies = [
 dev = [
     "ruff>=0.17.8",
 ]
-load = [
-    "locust>=2.48.0",
-]
 
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/qa_framework", "src/qa_mcp"]
+packages = ["src/qa_framework"]
 
 [project.entry-points.pytest11]
 qa_sharding = "qa_framework.plugins.sharding"
@@ -45,15 +39,15 @@ anthropic = [
 testpaths = ["tests"]
 addopts = [
   "--strict-markers",
+  # The AI demo fails on purpose; a later -m on the command line (e.g. -m ai_demo) replaces this one.
+  "-m", "not ai_demo",
   "--tracing=retain-on-failure",
   "--video=retain-on-failure",
   "--screenshot=only-on-failure",
   "--output=artifacts/test-results",
-  "--alluredir=artifacts/allure-results",
 ]
 markers = [
   "e2e: functional end-to-end UI flows",
-  "api: API and API+UI hybrid tests",
   "mobile: mobile web emulation",
   "security: security checks against Juice Shop",
   "performance: web vitals and timing budgets",

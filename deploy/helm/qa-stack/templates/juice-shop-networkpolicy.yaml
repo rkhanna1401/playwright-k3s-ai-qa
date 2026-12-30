@@ -1,6 +1,6 @@
 {{- if and .Values.juiceShop.enabled .Values.juiceShop.networkPolicy.enabled }}
 # Defence in depth for a deliberately vulnerable app: even inside the cluster, only pods in this
-# namespace (test runner, browser server) can open a connection. k3s enforces NetworkPolicy out of the box.
+# namespace (the test runner) can open a connection. k3s enforces NetworkPolicy out of the box.
 # kubectl port-forward is not affected: it enters the pod through the kubelet, not the pod network.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

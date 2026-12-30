@@ -8,10 +8,8 @@ Zero-violation gates on an app with existing debt stay red forever and get ignor
 
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass
 
-import allure
 from axe_playwright_python.sync_playwright import Axe
 from playwright.sync_api import Page
 
@@ -48,11 +46,10 @@ class BaselineDiff:
         return "\n".join(lines) or "matches baseline"
 
 
-def scan(page: Page, name: str) -> list[Violation]:
-    """Run axe on the current page and attach the full result to the Allure report."""
+def scan(page: Page) -> list[Violation]:
+    """Run axe on the current page."""
     options = {"resultTypes": ["violations"], "runOnly": {"type": "tag", "values": WCAG_AA_TAGS}}
     raw = _axe.run(page, options=options).response["violations"]
-    allure.attach(json.dumps(raw, indent=2), name=f"axe {name}", attachment_type=allure.attachment_type.JSON)
     return [
         Violation(
             rule=v["id"],

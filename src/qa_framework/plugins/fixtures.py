@@ -2,10 +2,9 @@
 
 pytest-playwright already owns the browser lifecycle (playwright -> browser -> context -> page), tracing,
 video and screenshots. This plugin does not replace any of that; it overrides a few of its documented
-extension fixtures so the same tests run in every RUN_MODE (ADR 0004):
+extension fixtures so the same tests run on a workstation and in the cluster (ADR 0004):
 
     --base-url, --browser    filled from BASE_URL and BROWSER unless given on the command line
-    connect_options          local/cluster: None (launch a browser here); remote: ws endpoint (connect)
     browser_type_launch_args HEADLESS from settings
     browser_context_args     base URL, locale, banners dismissed
 
@@ -26,7 +25,7 @@ from playwright.sync_api import APIRequestContext, BrowserContext, Page, Playwri
 
 from qa_framework.api.juice_shop import JuiceShopApi, Session
 from qa_framework.browser.session import clean_storage_state, log_in
-from qa_framework.config import RunMode, Settings, get_settings
+from qa_framework.config import Settings, get_settings
 from qa_framework.data import UserData, new_user
 from qa_framework.readiness import wait_until_ready
 
@@ -67,13 +66,6 @@ def pytest_report_header(config: pytest.Config) -> list[str]:
 
 
 # --- pytest-playwright extension points -----------------------------------------------------------
-
-
-@pytest.fixture(scope="session")
-def connect_options(settings: Settings) -> dict[str, Any] | None:
-    if settings.run_mode is RunMode.REMOTE:
-        return {"ws_endpoint": settings.browser_ws_endpoint}
-    return None
 
 
 @pytest.fixture(scope="session")
@@ -137,21 +129,32 @@ def logged_in_page(logged_in_context: BrowserContext) -> Page:
     return logged_in_context.new_page()
 
 
-# --- mobile web emulation -------------------------------------------------------------------------
+# --- engine pairing and mobile web emulation ----------------------------------------------------------
 
 # One phone per mobile engine, with the engine its Playwright device profile names: iPhone -> WebKit
 # (Safari), Pixel -> Chromium (Chrome). Firefox has no mobile mode.
 PHONES = {"iPhone 15": "webkit", "Pixel 7": "chromium"}
 
 
+def _cannot_run(item: pytest.Item) -> bool:
+    params = getattr(getattr(item, "callspec", None), "params", {})
+    browser = params.get("browser_name")
+    if not browser:
+        return False
+    phone = params.get("phone_page")
+    if phone and PHONES.get(phone) != browser:
+        return True
+    only = item.get_closest_marker("only_browser")
+    return only is not None and browser not in only.args
+
+
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
-    """Drop phone/browser pairs that cannot exist (an iPhone on Chromium) before any test runs, so reports
-    are not filled with skips. ``--browser chromium --browser webkit`` covers both phones."""
+    """Drop browser pairings that cannot exist before any test runs, so reports are not filled with skips:
+    a phone on another engine (an iPhone on Chromium; ``--browser chromium --browser webkit`` covers both
+    phones), or a test marked ``only_browser`` (an engine-specific API such as Chromium's CDP)."""
     keep, drop = [], []
     for item in items:
-        params = getattr(getattr(item, "callspec", None), "params", {})
-        phone, browser = params.get("phone_page"), params.get("browser_name")
-        (drop if phone and browser and PHONES.get(phone) != browser else keep).append(item)
+        (drop if _cannot_run(item) else keep).append(item)
     if drop:
         items[:] = keep
         config.hook.pytest_deselected(items=drop)

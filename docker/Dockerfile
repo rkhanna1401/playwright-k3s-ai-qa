@@ -29,13 +29,13 @@ WORKDIR /app
 # --frozen: install exactly what uv.lock says and fail if pyproject.toml and the lock disagree.
 COPY pyproject.toml uv.lock .python-version README.md ./
 RUN --mount=type=cache,target=/root/.cache/uv \
-    uv sync --frozen --no-dev --no-install-project
+    uv sync --frozen --no-dev --all-extras --no-install-project
 
 # Layer 2, the framework and the tests. Installing the project registers the pytest11 sharding plugin.
 COPY src ./src
 COPY tests ./tests
 RUN --mount=type=cache,target=/root/.cache/uv \
-    uv sync --frozen --no-dev \
+    uv sync --frozen --no-dev --all-extras \
  && python -c "import importlib.metadata as m, sys; v = m.version('playwright'); \
 sys.exit(0 if v == '${PLAYWRIGHT_VERSION}' else f'playwright {v} in uv.lock, image is {sys.argv[1]}')" \
     "${PLAYWRIGHT_VERSION}"

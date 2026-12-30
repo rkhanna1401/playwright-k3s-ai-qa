@@ -19,12 +19,12 @@ suite inside it and publish the results.
    1. Build the test-runner image with Buildx, caching layers in the GitHub Actions cache.
    2. Scan it with **Trivy** (official image, pinned by digest) for critical vulnerabilities that have a fix.
       A finding does not skip the tests; the run fails at the end, so both results are reported.
-   3. Install k3d from its release with checksum verification, create the cluster from
+   3. Install k3d from its release, verified against a checksum pinned in the workflow, create the cluster from
       `deploy/k3d/cluster.yaml` (the same file developers use) and import the image.
    4. Run `scripts/run_in_cluster.py`, the same script developers run: it installs the chart, starts the
       sharded Job with `helm test`, copies results from the node with `docker cp` and writes a results table
       and the failed tests to the job summary.
-   5. Always upload junit, Allure results, traces and videos as a workflow artifact; on failure print pods,
+   5. Always upload junit, traces and videos as a workflow artifact; on failure print pods,
       the Job, events and Juice Shop logs; delete the cluster.
 
 Supporting rules:
@@ -34,13 +34,11 @@ Supporting rules:
 - Actions are pinned to full commit SHAs with the release named in a comment, because a tag can be moved to
   different code. Dependabot proposes updates weekly.
 
-Additional workflows: `agent.yml` (ADR 0009) and an optional manual `eks.yml` (ADR 0003).
-
 ## Consequences
 
 - Every push validates the full Kubernetes path, with the same cluster file and script as a workstation.
 - A run takes several minutes, most of it building and importing a ~3 GB image; the layer cache shortens
   builds when only tests change.
-- The Allure HTML report and the AI triage section of the summary are added with the reporting module
-  (ADR 0007, 0008); until then the raw Allure results are in the uploaded artifact.
+- AI triage runs when the `AI_PROVIDER` variable and `AI_API_KEY` secret are set; without them CI runs the
+  same tests without AI (ADR 0008).
 - Juice Shop is pulled from Docker Hub inside the cluster; anonymous pull limits could slow a run.

@@ -223,10 +223,11 @@ def system_architecture() -> Diagram:
         "What runs where in a CI run, and which component talks to which",
         "GitHub Actions creates a throwaway k3s cluster with k3d, installs the qa-stack Helm release and "
         "runs the suite as an Indexed Job: every pod is one shard with pytest, Playwright and all three "
-        "browser engines. Tests reach OWASP Juice Shop through its ClusterIP Service. On a failure the "
-        "framework reads pod logs through the Kubernetes API and asks the configured LLM to triage it. "
-        "Results land on a volume that CI collects into the Allure report and job summary. The agent "
-        "workflow uses the same cluster through MCP.",
+        "browser engines. Tests reach OWASP Juice Shop through its ClusterIP Service, which a NetworkPolicy "
+        "keeps private to the namespace. On a failure the framework sends the error and the page's ARIA "
+        "snapshot to the configured AI model for triage. Results land in a node folder that CI copies into "
+        "the job summary and a workflow artifact. On a workstation the same cluster file is used, and "
+        "Playwright MCP lets an AI assistant explore the app while writing tests.",
         1600,
         1030,
     )
@@ -240,7 +241,7 @@ def system_architecture() -> Diagram:
         240,
         100,
         "Repository",
-        ["tests · qa_framework · qa_mcp", "Helm chart · Dockerfile · ADRs"],
+        ["tests · qa_framework", "Helm chart · Dockerfile · ADRs"],
         "gh",
     )
     d.box(
@@ -254,8 +255,8 @@ def system_architecture() -> Diagram:
             "1  lint · collect",
             "2  build image · Trivy",
             "3  k3d cluster · helm install",
-            "4  run Indexed Job",
-            "5  Allure · job summary",
+            "4  helm test: Indexed Job",
+            "5  job summary · AI triage",
             "6  delete cluster",
         ],
         "gh",
@@ -265,12 +266,12 @@ def system_architecture() -> Diagram:
         560,
         240,
         170,
-        "Coding agent (MCP client)",
+        "Developer workstation",
         [
-            "agent.yml · issue/PR comment",
-            "Playwright MCP (browser)",
-            "qa-mcp (framework tools)",
-            "→ opens a pull request",
+            "same k3d cluster file",
+            "port-forward → localhost:3000",
+            "Playwright MCP: an AI",
+            "assistant explores the app",
         ],
         "mcp",
     )
@@ -280,7 +281,7 @@ def system_architecture() -> Diagram:
         240,
         180,
         "Artifacts & job summary",
-        ["Allure HTML report", "Playwright traces · videos", "screenshots", "AI triage per failure"],
+        ["job summary + AI triage", "JUnit per shard", "Playwright traces · videos", "screenshots"],
         "data",
     )
     d.arrow([(170, 260), (170, 285)])
@@ -302,13 +303,11 @@ def system_architecture() -> Diagram:
         165,
         370,
         120,
-        "Browser server (optional)",
-        ["playwright run-server · HPA", "RUN_MODE=remote: connect(ws)"],
-        "pw",
-        dashed=True,
+        "NetworkPolicy",
+        ["only pods in namespace qa", "may connect to Juice Shop"],
+        "k8s",
     )
-    d.box(800, 305, 370, 90, "Kubernetes API", ["pod logs → triage evidence"], "k8s")
-    d.arrow([(800, 225), (762, 225)])
+    d.arrow([(800, 225), (762, 225)], ["guards"])
 
     d.group(430, 420, 740, 300, "Test runner · Indexed Job · N shards", "pw", label_right=True)
     for i, (x, name) in enumerate([(450, "0"), (690, "1"), (930, "N-1")]):
@@ -329,20 +328,19 @@ def system_architecture() -> Diagram:
         )
     d.text(915, 582, "…", size=22, color=MUTED, anchor="middle")
 
-    d.box(430, 760, 220, 110, "Secret", ["AI_API_KEY", "→ pod environment"], "k8s")
+    d.box(430, 760, 220, 110, "Secret (optional)", ["AI_PROVIDER · AI_API_KEY", "→ pod environment"], "k8s")
     d.box(
         675,
         760,
         230,
         110,
         "Helm release qa-stack",
-        ["values: shards, browser,", "image tags, AI settings"],
+        ["values: shards, browsers,", "image tag, aiSecret"],
         "k8s",
     )
-    d.box(930, 760, 240, 110, "Results volume", ["artifacts/shard-<i>/", "junit · allure · traces"], "data")
+    d.box(930, 760, 240, 110, "Results folder", ["node: <run>/shard-<i>/", "junit · traces · videos"], "data")
 
     d.arrow([(540, 460), (540, 374)], ["HTTP: UI + API"])
-    d.arrow([(820, 460), (820, 397)], ["read logs"])
     d.arrow([(540, 760), (540, 697)], ["env"])
     d.arrow([(1040, 695), (1040, 758)], ["write"])
 
@@ -353,8 +351,8 @@ def system_architecture() -> Diagram:
         165,
         290,
         150,
-        "LLM provider API",
-        ["small model tier", "  failure triage · locator hints", "large model tier", "  agent workflow"],
+        "AI model (optional)",
+        ["any provider, one port", "small model tier", "failure triage only", "advice: never a verdict"],
         "ai",
     )
     d.box(
@@ -368,7 +366,7 @@ def system_architecture() -> Diagram:
     )
 
     d.arrow([(310, 410), (400, 410)], ["k3d · helm", "kubectl"], lpos=(355, 385))
-    d.arrow([(290, 645), (400, 645)], ["MCP tools"], lpos=(352, 627))
+    d.arrow([(290, 645), (400, 645)], ["port-forward"], lpos=(352, 627))
     d.arrow([(1150, 520), (1222, 520), (1222, 240), (1258, 240)], ["triage", "on failure"], lpos=(1222, 600))
     d.arrow([(1405, 475), (1405, 900), (1202, 900)], ["pull images"], lpos=(1405, 690))
     d.arrow(
@@ -381,168 +379,18 @@ def system_architecture() -> Diagram:
 
 
 # =====================================================================================
-# 2. Framework internals
-# =====================================================================================
-def framework_internals() -> Diagram:
-    d = Diagram(
-        "02-framework-internals",
-        "Framework internals",
-        "Python packages, the pytest runtime underneath them, and their outside dependencies",
-        "Tests use page objects and API clients from qa_framework; nothing in a test talks to Playwright "
-        "directly except through web-first assertions. One Settings class (RUN_MODE, BROWSER, BASE_URL, "
-        "AI_*) configures every layer. The browser package launches or connects browsers per run mode, "
-        "and pytest-playwright gives each test a fresh context. When a test fails, the triage hook hands "
-        "the evidence to the ai package, which talks to the LLM only through the LLMClient port; without "
-        "a provider or key the no-op adapter is used and nothing else changes. qa_mcp exposes the "
-        "same framework to agents.",
-        1600,
-        1010,
-    )
-    d.legend(60, kinds=["pw", "gh", "fw", "ai", "mcp", "data", "app", "k8s"])
-    grid = [220 + i * 215 for i in range(5)]
-
-    d.group(200, 120, 1100, 130, "tests/ — exactly one marker per test", "pw")
-    for x, (t, line) in zip(
-        grid,
-        [
-            ("e2e", "checkout · axe a11y"),
-            ("api", "API + UI hybrid"),
-            ("mobile", "phones · touch · layout"),
-            ("security", "headers · XSS · authz"),
-            ("performance", "web vitals · budgets"),
-        ],
-        strict=True,
-    ):
-        d.box(x, 155, 195, 75, t, [line], "pw")
-
-    d.group(200, 290, 1100, 120, "pytest runtime", "gh")
-    for x, (t, line, k) in zip(
-        grid,
-        [
-            ("triage hook", "runtest_makereport", "ai"),
-            ("conftest fixtures", "settings · api · user", "gh"),
-            ("pytest-playwright", "browser · context · page", "pw"),
-            ("sharding plugin", "SHARD_INDEX / TOTAL", "gh"),
-            ("allure-pytest", "results · attachments", "data"),
-        ],
-        strict=True,
-    ):
-        d.box(x, 322, 195, 72, t, [line], k)
-
-    d.group(200, 450, 1100, 135, "qa_framework/", "fw")
-    for x, (t, line) in zip(
-        grid,
-        [
-            ("config", "Settings · RUN_MODE"),
-            ("browser", "launch · connect(ws)"),
-            ("pages", "page objects · roles"),
-            ("api", "Juice Shop client"),
-            ("reporting", "Allure · job summary"),
-        ],
-        strict=True,
-    ):
-        d.box(x, 485, 195, 80, t, [line], "fw")
-
-    d.group(415, 625, 885, 120, "Playwright", "pw")
-    for x, (t, line) in zip(
-        grid[1:],
-        [
-            ("Browser · Context", "isolated per test"),
-            ("Page · Locator", "auto-wait · expect"),
-            ("APIRequestContext", "HTTP + shared cookies"),
-            ("Tracing · video", "DOM · network · console"),
-        ],
-        strict=True,
-    ):
-        d.box(x, 657, 195, 72, t, [line], "pw")
-    for x in grid[1:]:
-        d.arrow([(x + 97, 565), (x + 97, 655)])
-    d.label(317, 690, ["config is read", "by every layer"], size=12.5, color=MUTED)
-
-    d.group(200, 790, 1100, 195, "qa_framework/ai — ports & adapters", "ai")
-    d.box(
-        225,
-        825,
-        200,
-        130,
-        "EvidenceCollector",
-        ["error + failing step", "console · failed requests", "ARIA snapshot", "app pod logs"],
-        "ai",
-    )
-    d.box(
-        450,
-        825,
-        205,
-        130,
-        "TriageService",
-        ["classify the failure", "LocatorAdvisor:", "suggest role locator", "scrub · trim · cap"],
-        "ai",
-    )
-    d.box(680, 825, 175, 130, "LLMClient", ["port (Protocol)", "one call,", "structured output"], "fw")
-    d.box(880, 825, 195, 58, "ProviderAdapter", [], "ai")
-    d.text(898, 873, "AI_PROVIDER · optional extra", size=12, color=INK)
-    d.box(880, 897, 195, 58, "NoOpAdapter", [], "ext")
-    d.text(898, 945, "no key / AI_TRIAGE=off", size=12, color=INK)
-    d.box(
-        1100,
-        825,
-        180,
-        130,
-        "TriageResult",
-        ["category", "probable_root_cause", "evidence[] · action", "confidence"],
-        "data",
-    )
-    d.arrow([(425, 890), (448, 890)])
-    d.arrow([(655, 890), (678, 890)])
-    d.arrow([(855, 855), (878, 855)])
-    d.arrow([(855, 925), (878, 925)])
-    d.arrow([(1075, 855), (1098, 855)])
-
-    d.arrow([(220, 358), (120, 358), (120, 890), (198, 890)], ["on failure"], lpos=(120, 620))
-
-    # outside
-    d.box(
-        1350,
-        120,
-        220,
-        265,
-        "qa_mcp",
-        [
-            "MCP server (stdio)",
-            "run_tests",
-            "list_failures",
-            "get_trace_summary",
-            "get_triage",
-            "get_pod_logs",
-        ],
-        "mcp",
-    )
-    d.box(1350, 470, 220, 100, "artifacts/", ["allure-results", "test-results (traces)"], "data")
-    d.box(1350, 640, 220, 95, "OWASP Juice Shop", ["UI + REST API"], "app")
-    d.box(1350, 790, 220, 80, "Kubernetes API", ["pod logs"], "k8s")
-    d.box(1350, 895, 220, 85, "LLM provider API", ["small model tier"], "ai")
-    d.arrow([(1350, 350), (1302, 350)], ["runs"], lpos=(1326, 330))
-    d.arrow([(1460, 470), (1460, 387)], ["reads"])
-    d.arrow([(1275, 525), (1348, 525)])
-    d.arrow([(1300, 690), (1348, 690)], ["HTTP"], lpos=(1324, 672))
-    d.arrow([(1300, 830), (1348, 830)])
-    d.arrow([(1300, 937), (1348, 937)])
-    return d
-
-
-# =====================================================================================
-# 3. CI pipeline
+# 2. CI pipeline
 # =====================================================================================
 def ci_pipeline() -> Diagram:
     d = Diagram(
-        "03-ci-pipeline",
+        "02-ci-pipeline",
         "CI pipeline",
         "ci.yml on every push and pull request, on a GitHub-hosted ubuntu-latest runner",
         "Six stages run in order on one runner. The image is scanned before it is deployed, the cluster "
         "exists only for this run, and tear-down always runs. Inside the Test stage each pod selects its "
-        "own shard of tests, keeps traces and videos only for failures and triages at most five failures "
-        "with the configured LLM. Stage 5 merges the shards into one Allure report, uploads the "
-        "artifacts and writes the job summary; the job's exit code is the pull request's required check.",
+        "own shard of tests, keeps traces and videos only for failures and, if a model is configured, "
+        "triages at most five failures per shard. Stage 5 turns the shards' JUnit files into the job "
+        "summary with the AI triage, and uploads the artifacts; the job's exit code is the required check.",
         1600,
         900,
     )
@@ -551,9 +399,9 @@ def ci_pipeline() -> Diagram:
     stages = [
         ("Quality", ["ruff check", "ruff format --check", "pytest --collect-only"], "gh"),
         ("Build & scan", ["docker build runner", "FROM playwright/python", "Trivy: fail on CRITICAL"], "gh"),
-        ("Deploy", ["k3d cluster create", "k3d image import", "helm upgrade --install"], "k8s"),
-        ("Test", ["Indexed Job · N shards", "kubectl wait", "--for=condition=complete"], "pw"),
-        ("Report", ["merge shard results", "Allure HTML report", "job summary + triage"], "data"),
+        ("Deploy", ["k3d cluster create", "k3d image import", "AI Secret (optional)"], "k8s"),
+        ("Test", ["helm test", "Indexed Job · N shards", "docker cp results"], "pw"),
+        ("Report", ["JUnit → job summary", "AI triage per failure", "upload artifact"], "data"),
         ("Tear down", ["k3d cluster delete", "if: always()"], "k8s"),
     ]
     xs = [250 + i * 222 for i in range(6)]
@@ -573,8 +421,8 @@ def ci_pipeline() -> Diagram:
             ["new context per test", "trace · video · screenshot", "kept only on failure"],
             "pw",
         ),
-        ("On failure", ["collect evidence", "LLM triage", "max 5 per run"], "ai"),
-        ("Results volume", ["junit.xml", "allure-results", "traces · videos"], "data"),
+        ("On failure", ["error + ARIA snapshot", "AI triage", "max 5 per shard"], "ai"),
+        ("Results folder", ["junit.xml + ai_triage", "traces · videos", "screenshots"], "data"),
     ]
     ixs = [275 + i * 257 for i in range(5)]
     for i, (x, (t, lines, k)) in enumerate(zip(ixs, inner, strict=True)):
@@ -585,7 +433,7 @@ def ci_pipeline() -> Diagram:
 
     d.group(250, 690, 1312, 170, "Published by stage 5", "data")
     outs = [
-        ("Allure report", ["uploaded artifact", "per-test attachments"]),
+        ("Workflow artifact", ["junit · traces · videos", "kept 14 days"]),
         ("Playwright traces", ["open in trace viewer", "or trace.playwright.dev"]),
         ("Job summary", ["pass/fail by marker", "AI triage table"]),
         ("Required check", ["job exit code gates", "the pull request"]),
@@ -600,26 +448,26 @@ def ci_pipeline() -> Diagram:
         180,
         220,
         "Secrets",
-        ["AI_API_KEY", "GitHub secret", "→ K8s Secret", "→ pod env"],
+        ["AI_PROVIDER variable", "AI_API_KEY secret", "→ K8s Secret", "→ pod env"],
         "k8s",
     )
     return d
 
 
 # =====================================================================================
-# 4. Test lifecycle and AI triage (sequence)
+# 3. Test lifecycle and AI triage (sequence)
 # =====================================================================================
 def test_lifecycle() -> Diagram:
     d = Diagram(
-        "04-test-lifecycle-and-ai-triage",
+        "03-test-lifecycle-and-ai-triage",
         "Test lifecycle and AI failure triage",
         "One test from fixture set-up to report, including what happens when it fails",
         "Fixtures create a fresh user and log in through the API, so the browser context starts already "
         "authenticated. Every action auto-waits and every assertion retries, so there are no explicit "
-        "waits. If the test fails, the triage hook gathers evidence from the trace and the app's pod logs, "
-        "removes cookies and tokens, and asks the LLM for a schema-validated TriageResult, which is "
-        "attached to the report next to the trace and video. AI adds advice only: it never changes the "
-        "test result.",
+        "waits. If the test fails while the page is still open, the triage hook takes Playwright's ARIA "
+        "snapshot, removes tokens, and asks the configured model for a schema-validated Triage, which goes "
+        "into the pytest output and the JUnit file next to the trace and video. AI adds advice only: it "
+        "never changes the test result.",
         1600,
         1060,
     )
@@ -630,8 +478,8 @@ def test_lifecycle() -> Diagram:
     d.lifeline(xs["pw"], top, bottom, "Playwright", "pw")
     d.lifeline(xs["app"], top, bottom, "Juice Shop", "app")
     d.lifeline(xs["tr"], top, bottom, "triage hook · ai/", "ai")
-    d.lifeline(xs["ai"], top, bottom, "LLM provider", "ai")
-    d.lifeline(xs["rep"], top, bottom, "Allure · artifacts", "data", w=180)
+    d.lifeline(xs["ai"], top, bottom, "AI model", "ai")
+    d.lifeline(xs["rep"], top, bottom, "JUnit · artifacts", "data", w=180)
 
     d.msg(xs["py"], xs["fx"], 215, "request fixtures", n=1)
     d.msg(xs["fx"], xs["app"], 270, ["create user + log in via API", "(APIRequestContext)"], n=2)
@@ -643,138 +491,18 @@ def test_lifecycle() -> Diagram:
     d.frame(55, 490, 1515, 450, "on failure")
     d.msg(xs["pw"], xs["py"], 552, "TimeoutError / AssertionError", dashed=True, n=7)
     d.msg(xs["py"], xs["tr"], 585, "pytest_runtest_makereport → failed", n=8)
-    d.msg(xs["tr"], xs["pw"], 650, ["read trace: console errors,", "failed requests, ARIA snapshot"], n=9)
-    d.note(xs["tr"], 668, ["+ app pod logs (Kubernetes API)", "scrub cookies · trim · cap 5/run"])
-    d.msg(xs["tr"], xs["ai"], 775, ["structured-output call", "schema = TriageResult"], n=10)
-    d.msg(xs["ai"], xs["tr"], 830, ["category · root cause", "evidence · action"], dashed=True, n=11)
-    d.msg(xs["tr"], xs["rep"], 875, "attach triage + trace + video", n=12)
+    d.msg(xs["tr"], xs["pw"], 650, ["page still open:", "aria_snapshot() + URL"], n=9)
+    d.note(xs["tr"], 668, ["+ error and failing line", "remove tokens · trim · cap 5"])
+    d.msg(xs["tr"], xs["ai"], 775, ["one call · JSON schema", "LLMClient port → adapter"], n=10)
+    d.msg(xs["ai"], xs["tr"], 830, ["category · summary", "evidence · action"], dashed=True, n=11)
+    d.msg(xs["tr"], xs["rep"], 875, "pytest output + JUnit ai_triage", n=12)
     d.msg(xs["py"], xs["rep"], 920, "test stays failed — AI never changes the result", n=13)
 
     d.msg(xs["fx"], xs["pw"], 1000, ["close context", "trace kept only on failure"], n=14)
     return d
 
 
-# =====================================================================================
-# 5. MCP agent workflow (sequence)
-# =====================================================================================
-def mcp_agent() -> Diagram:
-    d = Diagram(
-        "05-mcp-agent-workflow",
-        "MCP agent workflow",
-        "agent.yml: an AI agent writes a new test against the live app and proposes it as a pull request",
-        "A repository member asks for a test in an issue or PR comment. The workflow brings up the same "
-        "k3s cluster as CI and starts a coding-agent action with two MCP servers: Playwright MCP to "
-        "explore Juice Shop through accessibility snapshots, and qa-mcp to run the new test inside the "
-        "framework and read failures and triage. The agent iterates until the test passes or its turn "
-        "limit is reached, then opens a pull request that a human reviews.",
-        1600,
-        950,
-    )
-    xs = {"dev": 115, "gh": 330, "run": 550, "ag": 775, "pwm": 1000, "qm": 1225, "app": 1470}
-    top, bottom = 110, 915
-    d.lifeline(xs["dev"], top, bottom, "Repository member", "gh", w=190)
-    d.lifeline(xs["gh"], top, bottom, "GitHub", "gh", w=190)
-    d.lifeline(xs["run"], top, bottom, "runner + k3s", "k8s", w=190)
-    d.lifeline(xs["ag"], top, bottom, "Coding agent", "mcp", w=190)
-    d.lifeline(xs["pwm"], top, bottom, "Playwright MCP", "pw", w=190)
-    d.lifeline(xs["qm"], top, bottom, "qa-mcp", "mcp", w=190)
-    d.lifeline(xs["app"], top, bottom, "Juice Shop", "app", w=180)
-
-    d.msg(xs["dev"], xs["gh"], 220, ["comment: write a test for", "the password-reset flow"], n=1)
-    d.msg(xs["gh"], xs["run"], 280, ["agent.yml starts", "(members only)"], n=2)
-    d.note(xs["run"], 300, ["k3d cluster", "helm: Juice Shop"])
-    d.msg(xs["run"], xs["ag"], 410, ["start agent with MCP", "servers + AGENTS.md"], n=3)
-
-    d.frame(675, 428, 900, 372, "loop — until green or max turns")
-    d.msg(xs["ag"], xs["pwm"], 505, ["browser_navigate", "browser_snapshot"], n=4)
-    d.msg(xs["pwm"], xs["app"], 548, "drive a real browser", n=5)
-    d.msg(xs["pwm"], xs["ag"], 590, "ARIA snapshot", dashed=True, n=6)
-    d.note(xs["ag"], 606, ["write tests/e2e/", "test_password_reset.py"])
-    d.msg(xs["ag"], xs["qm"], 712, 'run_tests(marker="e2e")', n=7)
-    d.msg(xs["qm"], xs["app"], 748, "pytest → Playwright", n=8)
-    d.msg(xs["qm"], xs["ag"], 788, ["results · get_triage", "on failure"], dashed=True, n=9)
-
-    d.msg(xs["ag"], xs["gh"], 848, "open pull request", n=10)
-    d.msg(xs["gh"], xs["dev"], 895, ["review and merge", "(human decision)"], n=11)
-    return d
-
-
-# =====================================================================================
-# 6. Run modes
-# =====================================================================================
-def run_modes() -> Diagram:
-    d = Diagram(
-        "06-run-modes",
-        "Run modes",
-        "One setting, RUN_MODE, decides where the browsers run (ADR 0004, 0006)",
-        "local is for writing and debugging tests: browsers run on the workstation and reach Juice Shop "
-        "through a port-forward. remote is the Selenium Grid-like layout: tests stay outside the cluster "
-        "and connect to a Playwright browser server over WebSocket, so client and server versions must "
-        "match. cluster is the main CI path: the tests and their browsers run together in Indexed Job "
-        "pods, and the number of shards sets the parallelism.",
-        1600,
-        770,
-    )
-    d.legend(60, kinds=["gh", "k8s", "pw", "app"])
-    panels = [
-        (
-            40,
-            "RUN_MODE=local",
-            "Workstation",
-            ["uv run pytest --headed", "Playwright launches", "Chromium · Firefox · WebKit"],
-            "kubectl port-forward :3000",
-            "Best for writing and debugging tests:",
-            "headed browsers, trace viewer.",
-        ),
-        (
-            560,
-            "RUN_MODE=remote",
-            "Workstation or CI",
-            ["uv run pytest", "browser_type.connect(ws://…)", "no local browsers needed"],
-            "WebSocket · Playwright protocol",
-            "Grid-like: tests outside, browsers inside.",
-            "Client and server versions must match.",
-        ),
-        (
-            1080,
-            "RUN_MODE=cluster",
-            "CI runner",
-            ["helm upgrade --install", "kubectl wait job/…", "collect artifacts"],
-            "creates Indexed Job",
-            "Main CI path: tests and browsers together;",
-            "parallelism = number of shards.",
-        ),
-    ]
-    for x, chip, top_title, top_lines, link, n1, n2 in panels:
-        d.group(x, 130, 480, 600, chip, "pw" if "cluster" not in chip else "k8s")
-        d.box(x + 30, 170, 420, 150, top_title, top_lines, "gh" if "CI" in top_title else "pw")
-        d.group(x + 30, 420, 420, 210, "k3s cluster", "k8s", label_right=True)
-        d.label(x + 240, 690, [n1, n2], size=13.5, color=INK)
-        if "local" in chip:
-            d.box(x + 60, 455, 360, 140, "OWASP Juice Shop", ["Service :3000 (ClusterIP)"], "app")
-            d.arrow([(x + 240, 320), (x + 240, 453)], [link], lpos=(x + 240, 380))
-        elif "remote" in chip:
-            d.box(x + 50, 455, 190, 140, "Browser server", ["run-server", "Deployment + HPA"], "pw")
-            d.box(x + 260, 455, 170, 140, "Juice Shop", ["Service :3000"], "app")
-            d.arrow([(x + 145, 320), (x + 145, 453)], [link], lpos=(x + 210, 380))
-            d.arrow([(x + 240, 525), (x + 258, 525)])
-        else:
-            d.box(
-                x + 50,
-                455,
-                200,
-                140,
-                "Pods · shard 0…N-1",
-                ["pytest + Playwright", "+ browsers in one pod"],
-                "pw",
-            )
-            d.box(x + 270, 455, 160, 140, "Juice Shop", ["Service :3000"], "app")
-            d.arrow([(x + 150, 320), (x + 150, 453)], [link], lpos=(x + 210, 380))
-            d.arrow([(x + 250, 525), (x + 268, 525)])
-    return d
-
-
-DIAGRAMS = [system_architecture, framework_internals, ci_pipeline, test_lifecycle, mcp_agent, run_modes]
+DIAGRAMS = [system_architecture, ci_pipeline, test_lifecycle]
 
 
 def pdf_html(diagrams: list[Diagram]) -> str:
@@ -800,7 +528,7 @@ ol {{ font-size: 12pt; line-height: 1.9; }}
 </style></head><body>
 <section class="page"><h1>Playwright on k3s</h1>
 <p class="sub" style="font-size:14pt">Architecture of a Playwright + Python test framework on k3s
-with AI failure triage and MCP</p><ol>{toc}</ol>
+with AI failure triage</p><ol>{toc}</ol>
 <p class="cap">Decisions behind each diagram are in docs/adr. The diagrams are generated by
 docs/architecture/build.py.</p></section>
 {pages}</body></html>"""

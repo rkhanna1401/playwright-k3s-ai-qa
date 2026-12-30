@@ -1,12 +1,12 @@
 # AGENTS.md
 
-Guide for AI coding agents (Claude Code, Codex, Copilot, Cursor and others) and for people new to this repo.
+Guide for AI coding assistants and for people new to this repo.
 
 ## What this project is
 
-A small Playwright + Python test framework that runs on a k3s cluster, tests OWASP Juice Shop deployed in the
-same cluster, triages its own failures with a pluggable LLM provider, and exposes itself to agents through an MCP server.
-Every architectural choice has an ADR in `docs/adr/`: read the index before changing structure.
+A small Playwright + Python test suite that runs on a k3s cluster, tests OWASP Juice Shop deployed in the same
+cluster, and asks a pluggable AI model to triage its own failures. Every architectural choice has an ADR in
+`docs/adr/`: read the index before changing structure.
 
 ## Layout
 
@@ -14,23 +14,25 @@ Every architectural choice has an ADR in `docs/adr/`: read the index before chan
 docs/adr/                 Architecture decisions (start here)
 docs/architecture/        Diagrams as code (build.py → svg, png, architecture.pdf)
 src/qa_framework/
-  config.py               All settings, typed (RUN_MODE, BROWSER, BASE_URL, AI_*)   ADR 0006
-  readiness.py            Waits for the app before the first test                    ADR 0005
-  security.py             Attack payloads, known_flaw marker                         ADR 0005
+  config.py               All settings, typed (RUN_MODE, BROWSER, BASE_URL, AI_*, PERF_*)  ADR 0006
+  readiness.py            Waits for the app before the first test                         ADR 0005
   data.py                 Test-data factories (unique users per test)
   browser/                Context state: banners dismissed, API-session login
   pages/                  Page objects (role-based locators, no waits)
-  api/                    API clients built on Playwright APIRequestContext
-  ai/                     Failure triage and locator suggestions (ports & adapters)  ADR 0008
-  reporting/              Allure attachments, CI job summary                         ADR 0007
-  plugins/fixtures.py     Fixtures; adapts pytest-playwright to RUN_MODE             ADR 0004
-  plugins/sharding.py     Splits tests across Indexed Job pods                       ADR 0004
-src/qa_mcp/               MCP server for agents                                      ADR 0009
-tests/                    e2e/, api/, mobile/, security/, performance/
-deploy/k3d/               k3d cluster definition                                     ADR 0003
-deploy/helm/qa-stack/     Helm chart: Juice Shop, test Job, optional browser server
+  api/                    API client built on Playwright APIRequestContext
+  ai/                     Failure triage: LLMClient port, provider adapters                ADR 0008
+  a11y.py                 Accessibility scans with a baseline
+  security.py             Attack payloads, known_flaw marker                              ADR 0005
+  performance.py          LCP and network emulation                                       ADR 0012
+  plugins/fixtures.py     Fixtures and engine pairing                                     ADR 0004
+  plugins/sharding.py     Splits tests across Indexed Job pods                            ADR 0004
+  plugins/triage.py       Triages failed tests with the configured AI model               ADR 0008
+tests/                    e2e/, mobile/, security/, performance/, ai_demo/
+deploy/k3d/               k3d cluster definition                                          ADR 0003
+deploy/helm/qa-stack/     Helm chart: Juice Shop and the test Job
 docker/                   Test-runner image (FROM mcr.microsoft.com/playwright/python)
-.github/workflows/        ci.yml, agent.yml, eks.yml                                 ADR 0010
+scripts/                  Port-forward, in-cluster run
+.github/workflows/ci.yml  Lint, image scan, k3s cluster, sharded tests                    ADR 0010
 ```
 
 ## Commands
@@ -41,10 +43,9 @@ uv run playwright install            # browsers (local mode only; the image alre
 uv run ruff check . && uv run ruff format --check .
 uv run pytest --collect-only -q      # fast check that everything imports
 ./scripts/port-forward.ps1           # local runs: keeps Juice Shop on localhost:3000 (or scripts/port-forward.sh)
-uv run pytest -m e2e -n 2            # run a marker locally; keep local parallelism low (tunnel), CI runs in-cluster
-uv run pytest --shard-index 0 --shard-total 2
+uv run pytest -n 2                   # whole suite locally (the AI demo test is excluded by default)
+uv run pytest -m ai_demo             # the test that fails on purpose, to see AI triage
 uv run python scripts/run_in_cluster.py --shards 2 -- -m e2e   # in-cluster run: build, import, helm test, collect
-uv run python scripts/run_in_cluster.py --no-build             # reuse the image already in the cluster
 ```
 
 ## Conventions for writing tests
@@ -54,20 +55,18 @@ uv run python scripts/run_in_cluster.py --no-build             # reuse the image
 - Never use `time.sleep`, `wait_for_timeout` or manual polling. Use web-first assertions:
   `expect(locator).to_be_visible()`, `to_have_text`, `to_have_url`.
 - One behaviour per test. Test data is created in the test (through the API) and never shared between tests.
-- Log in through the API: use the `logged_in_page` fixture (or `user_session` for API tests). Only tests of
-  the login page itself fill in the login form.
-- Tests that buy or reserve something pick data by live state (`juice_shop.product_in_stock()`), never a
-  fixed product: orders consume shared inventory.
-- Locators must match exactly one element (Playwright strict mode). Scope them by role and name, or with
-  `.filter(has_text=...)` on a row or list item; never fall back to `.first` to silence a strict-mode error.
-- Every test has exactly one marker from `pyproject.toml` (`e2e`, `api`, `mobile`, `security`, `performance`).
+- Log in through the API: use the `logged_in_page` fixture. Only tests of the login page fill in the form.
+- Tests that buy something pick a product by live stock (`juice_shop.product_in_stock()`), never a fixed one.
+- Locators must match exactly one element (Playwright strict mode); never use `.first` to silence it.
+- Every test has exactly one marker from `pyproject.toml` (`e2e`, `mobile`, `security`, `performance`,
+  `ai_demo`).
 - No secrets, emails or passwords in code. Generate test users; read keys from settings.
 - Page objects return data or other page objects; assertions live in tests.
-- Security tests assert the secure behaviour. A known flaw of the app is marked
-  `@known_flaw("<OWASP category>", "<what is wrong>")` from `qa_framework.security`, never a bare xfail.
+- A known flaw of the app is marked `@known_flaw("<OWASP category>", "<what is wrong>")`, never a bare xfail.
   Any xfail must be `strict=True, raises=AssertionError`.
-- Mobile web tests use the `phone_page` fixture parametrized over `PHONES`; each phone runs only on its
-  own engine (iPhone on WebKit, Pixel on Chromium), so run `--browser chromium --browser webkit`.
+- Timing budgets are loose and in settings (`PERF_*`). A test that needs one engine's API is marked
+  `@pytest.mark.only_browser("chromium")`; other engines are deselected.
+- Mobile tests use the `phone_page` fixture over `PHONES`; run them with `--browser chromium --browser webkit`.
 
 ## Exploring the app with Playwright MCP
 
@@ -83,7 +82,7 @@ If `clean_storage_state()` changes, regenerate the MCP state file:
 - Do not commit, push or open pull requests unless the human asks; never add co-author or "generated by"
   lines to commits, PRs or files.
 - Add dependencies with `uv add`, never by editing the lock file.
-- Keep AI code provider-neutral: framework code uses only the `LLMClient` port; provider SDKs are imported
-  only inside their adapter in `qa_framework/ai/adapters/` and installed as an optional extra.
+- Keep AI code provider-neutral: framework code uses only the `LLMClient` port; a provider SDK is imported
+  only inside its adapter in `qa_framework/ai/adapters/` and installed as an optional extra.
 - Keep `playwright` pinned and in step with the Docker image tag (ADR 0011).
 - Juice Shop is deliberately vulnerable: never expose it outside the cluster.

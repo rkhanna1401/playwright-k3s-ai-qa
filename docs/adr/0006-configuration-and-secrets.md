@@ -12,7 +12,7 @@ Frameworks that select the execution target with several independent flags allow
 
 - All settings live in one typed class (`qa_framework.config.Settings`, built on `pydantic-settings`), read
   from environment variables with an optional git-ignored `.env`. `.env.example` documents every key.
-- One enum switch: `RUN_MODE=local|remote|cluster`, plus `BROWSER=chromium|firefox|webkit` and `BASE_URL`.
+- One enum switch: `RUN_MODE=local|cluster`, plus `BROWSER=chromium|firefox|webkit` and `BASE_URL`.
   Invalid values fail at start-up.
 - Secrets (`AI_API_KEY`, tokens) come only from the environment: GitHub Actions secrets in CI,
   Kubernetes Secrets in the cluster. Test users are generated per run, so no account data is stored.

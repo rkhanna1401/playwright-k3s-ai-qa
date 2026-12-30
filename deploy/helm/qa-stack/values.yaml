@@ -22,7 +22,7 @@ juiceShop:
       memory: 256Mi
     limits:
       memory: 768Mi
-  # Only pods in the release namespace may connect (the test runner and browser server live there).
+  # Only pods in the release namespace may connect (the test runner lives there).
   networkPolicy:
     enabled: true
 
@@ -59,3 +59,6 @@ testRunner:
     hostPath: /var/lib/qa-results
   # Extra settings for the tests (ADR 0006), e.g. {EXPECT_TIMEOUT_MS: "15000"}. No secrets here.
   env: {}
+  # Name of a Secret whose keys become environment variables, for AI triage (AI_PROVIDER, AI_API_KEY, ...;
+  # ADR 0008). Empty: the tests run without AI. The Secret is created outside the chart, so no key is in values.
+  aiSecret: ""

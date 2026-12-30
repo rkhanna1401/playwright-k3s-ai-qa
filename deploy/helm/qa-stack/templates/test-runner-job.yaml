@@ -102,6 +102,11 @@ spec:
             - name: {{ $name }}
               value: {{ $value | quote }}
             {{- end }}
+          {{- with $tr.aiSecret }}
+          envFrom:
+            - secretRef:
+                name: {{ . }}
+          {{- end }}
           resources:
             {{- toYaml $tr.resources | nindent 12 }}
           securityContext:
@@ -110,7 +115,7 @@ spec:
             capabilities:
               drop: ["ALL"]
           volumeMounts:
-            # Each shard writes junit.xml, Allure results, traces and videos to its own folder of the run.
+            # Each shard writes junit.xml, traces and videos to its own folder of the run.
             - name: results
               mountPath: /app/artifacts
               subPathExpr: $(RUN_ID)/shard-$(JOB_COMPLETION_INDEX)

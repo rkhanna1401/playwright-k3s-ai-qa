@@ -40,7 +40,7 @@ def test_customer_buys_basket_and_checkout_pages_stay_accessible(
 
     basket = BasketPage(logged_in_page).open()
     expect(basket.line(product.name)).to_contain_text("2")
-    diff = a11y.compare(a11y.scan(logged_in_page, "basket"), KNOWN_A11Y_ISSUES["basket"])
+    diff = a11y.compare(a11y.scan(logged_in_page), KNOWN_A11Y_ISSUES["basket"])
     assert diff.clean, f"basket accessibility changed:\n{diff}"
 
     summary = basket.checkout().choose(address.full_name).choose("Standard Delivery").choose_card(card.last4)
@@ -49,9 +49,7 @@ def test_customer_buys_basket_and_checkout_pages_stay_accessible(
     confirmation = summary.place_order()
     expect(confirmation.heading).to_be_visible()
     expect(confirmation.line(product.name)).to_be_visible()
-    diff = a11y.compare(
-        a11y.scan(logged_in_page, "order confirmation"), KNOWN_A11Y_ISSUES["order-confirmation"]
-    )
+    diff = a11y.compare(a11y.scan(logged_in_page), KNOWN_A11Y_ISSUES["order-confirmation"])
     assert diff.clean, f"order confirmation accessibility changed:\n{diff}"
 
     # The UI said "thank you"; the backend must agree: the order emptied the basket.

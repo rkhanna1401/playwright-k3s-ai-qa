@@ -6,7 +6,7 @@
 
 Steps: build the runner image, import it into the cluster (no registry needed), set this run's values on the
 Helm release, start the Job with `helm test`, then copy every shard's results from the node container into
-artifacts/cluster/<run id>/ and merge the Allure results. The exit code is the Job's result.
+artifacts/cluster/<run id>/. The exit code is the Job's result.
 """
 
 # The commands below are fixed tools called with argument lists (never a shell), so the subprocess
@@ -16,7 +16,6 @@ artifacts/cluster/<run id>/ and merge the Allure results. The exit code is the J
 import argparse
 import json
 import os
-import shutil
 import subprocess
 import sys
 import xml.etree.ElementTree as ET
@@ -44,6 +43,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--run-id", default=datetime.now(UTC).strftime("%Y%m%d-%H%M%S"))
     p.add_argument("--no-build", action="store_true", help="reuse the image already in the cluster")
     p.add_argument("--timeout", default="30m")
+    p.add_argument("--ai-secret", default="", help="Secret with AI_* settings for failure triage (ADR 0008)")
     p.add_argument("pytest_args", nargs="*", help="after --, passed to pytest in every shard")
     return p.parse_args()
 
@@ -64,9 +64,15 @@ def summarise(run_dir: Path) -> None:
             problem = case.find("failure") if case.find("failure") is not None else case.find("error")
             if problem is not None:
                 message = ((problem.get("message") or "").splitlines() or [""])[0][:150]
-                failed.append((f"{case.get('classname')}::{case.get('name')}", message))
+                # Set by the triage plugin (ADR 0008): the AI verdict, as JSON.
+                props = {p.get("name"): p.get("value") for p in case.iter("property")}
+                verdict = props.get("ai_triage")
+                failed.append((f"{case.get('classname')}::{case.get('name')}", message, verdict))
     for name, counts in [*rows, ("total", totals)]:
         print(f"  {name + ':':9}" + ", ".join(f"{v} {k}" for k, v in counts.items()))
+    triaged = [(name, json.loads(verdict)) for name, _, verdict in failed if verdict]
+    for name, t in triaged:
+        print(f"  AI triage {name}: {t['category']}: {t['summary']}")
 
     summary = os.getenv("GITHUB_STEP_SUMMARY")
     if not summary:
@@ -81,7 +87,13 @@ def summarise(run_dir: Path) -> None:
     lines.append("| **total** | " + " | ".join(f"**{totals[k]}**" for k in keys) + " |")
     lines += ["", "`skipped` includes expected failures (xfail)."]
     if failed:
-        lines += ["", "#### Failed", ""] + [f"- `{name}`: {msg}" for name, msg in failed]
+        lines += ["", "#### Failed", ""] + [f"- `{name}`: {msg}" for name, msg, _ in failed]
+    if triaged:
+        lines += ["", "#### AI triage", "", "_Advice from the configured model; it never changes a result._"]
+        for name, t in triaged:
+            evidence = "".join(f"\n  - {fact}" for fact in t["evidence"])
+            lines += ["", f"- `{name}`: **{t['category']}**: {t['summary']}{evidence}",
+                      f"  - **Suggested action:** {t['suggested_action']}"]  # fmt: skip
     with open(summary, "a", encoding="utf-8") as fh:
         fh.write("\n".join(lines) + "\n")
 
@@ -92,14 +104,7 @@ def collect(args: argparse.Namespace) -> Path:
     # In k3d the node is a container, so a node folder is read with `docker cp`.
     node = f"k3d-{args.cluster}-server-0"
     run("docker", "cp", f"{node}:{NODE_RESULTS}/{args.run_id}", str(out))
-    run_dir = out / args.run_id
-    # Allure results are independent files with unique names: merging shards is copying them together.
-    merged = run_dir / "allure-results"
-    merged.mkdir(exist_ok=True)
-    for shard in run_dir.glob("shard-*/allure-results"):
-        for f in shard.iterdir():
-            shutil.copy2(f, merged / f.name)
-    return run_dir
+    return out / args.run_id
 
 
 def main() -> int:
@@ -119,6 +124,7 @@ def main() -> int:
         "--set", f"testRunner.runId={args.run_id}",
         "--set-json", f"testRunner.browsers={json.dumps(args.browser or ['chromium'])}",
         "--set-json", f"testRunner.pytestArgs={json.dumps(args.pytest_args)}",
+        "--set", f"testRunner.aiSecret={args.ai_secret}",
     )  # fmt: skip
     result = run("helm", "test", args.release, "-n", args.namespace, "--timeout", args.timeout, check=False)
 
@@ -134,7 +140,6 @@ def main() -> int:
     run_dir = collect(args)
     print(f"\nResults: {run_dir.relative_to(ROOT)}")
     summarise(run_dir)
-    print(f"Report:  allure serve {(run_dir / 'allure-results').relative_to(ROOT)}")
     return result
 
 

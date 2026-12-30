@@ -15,9 +15,8 @@ whose Python is 3.12.
 - **uv** manages the virtual environment (`.venv/`) and the committed lock file (`uv.lock`). `uv sync`
   reproduces the environment; `uv add` changes it.
 - **Playwright is pinned exactly** (`playwright==1.66.0`) and the image tag follows it, because browsers and
-  the remote browser server are tied to the library version (ADR 0004).
-- **ruff** for linting and formatting. Optional dependency groups keep the default install small
-  (`load` for Locust).
+  the runner image are tied to the library version (ADR 0004).
+- **ruff** for linting and formatting. Provider SDKs are optional extras, so only the one in use is installed.
 
 ## Consequences
 

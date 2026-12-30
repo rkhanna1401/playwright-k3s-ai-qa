@@ -17,7 +17,7 @@ on:
         description: Space-separated browsers
         default: chromium firefox webkit
       pytest_args:
-        description: Extra pytest arguments, e.g. -m e2e
+        description: Extra pytest arguments, e.g. -m e2e, or -m ai_demo to see AI triage
         default: ""
 
 # Least privilege: the workflow only reads the repository. Nothing here writes to GitHub.
@@ -129,12 +129,16 @@ jobs:
             "$IMAGE" | tee trivy.txt
         # --ignore-unfixed: report only vulnerabilities that have a fix to install.
 
+      # The hash is pinned here, not read from the release: a checksum file published next to the binary
+      # cannot vouch for it. Update both together when upgrading k3d.
       - name: Install k3d (checksum verified)
         env:
           GH_TOKEN: ${{ github.token }}
+          K3D_VERSION: v5.9.0
+          K3D_SHA256: 06d8f25bc3a971c4eb29e0ff08429b180402db0f4dec838c9eac427e296800a0
         run: |
-          gh release download v5.9.0 -R k3d-io/k3d -p k3d-linux-amd64 -p checksums.txt
-          grep ' k3d-linux-amd64$' checksums.txt | sha256sum -c -
+          gh release download "$K3D_VERSION" -R k3d-io/k3d -p k3d-linux-amd64
+          echo "$K3D_SHA256  k3d-linux-amd64" | sha256sum -c -
           sudo install k3d-linux-amd64 /usr/local/bin/k3d
           k3d version
 
@@ -151,15 +155,37 @@ jobs:
       - name: Import the image into the cluster
         run: k3d image import "$IMAGE" -c qa
 
+      # AI triage is optional (ADR 0008): set the AI_PROVIDER variable (and the AI_API_KEY secret if the
+      # endpoint needs one) in the repository settings. The values go into a Kubernetes Secret, never into
+      # Helm values or logs; without AI_PROVIDER the tests run without AI.
+      - name: Configure AI triage
+        id: ai
+        env:
+          AI_PROVIDER: ${{ vars.AI_PROVIDER }}
+          AI_MODEL: ${{ vars.AI_MODEL }}
+          AI_BASE_URL: ${{ vars.AI_BASE_URL }}
+          AI_API_KEY: ${{ secrets.AI_API_KEY }}
+        run: |
+          if [ -z "$AI_PROVIDER" ]; then echo "AI triage off: AI_PROVIDER not set"; exit 0; fi
+          kubectl create namespace qa --dry-run=client -o yaml | kubectl apply -f -
+          args=()
+          for key in AI_PROVIDER AI_MODEL AI_BASE_URL AI_API_KEY; do
+            if [ -n "${!key}" ]; then args+=(--from-literal="$key=${!key}"); fi
+          done
+          kubectl -n qa create secret generic qa-ai "${args[@]}"
+          echo "secret=qa-ai" >> "$GITHUB_OUTPUT"
+
       # The same script developers run locally: install Juice Shop, run the sharded Job, copy results out,
-      # and write the results table to this run's summary page.
+      # and write the results table and AI triage to this run's summary page.
       - name: Run the tests as a sharded Job
+        env:
+          AI_SECRET: ${{ steps.ai.outputs.secret }}
         run: |
           browser_args=()
           for b in $BROWSERS; do browser_args+=(--browser "$b"); done
           read -ra extra <<< "$PYTEST_ARGS"
           python3 scripts/run_in_cluster.py --no-build --image "$IMAGE" --run-id "$RUN_ID" \
-            --shards "$SHARDS" "${browser_args[@]}" --timeout 30m -- "${extra[@]}"
+            --shards "$SHARDS" "${browser_args[@]}" --timeout 30m --ai-secret "$AI_SECRET" -- "${extra[@]}"
 
       - name: Cluster diagnostics
         if: failure()
@@ -169,7 +195,7 @@ jobs:
           kubectl -n qa get events --sort-by=.lastTimestamp | tail -40 || true
           kubectl -n qa logs deploy/juice-shop --tail=100 || true
 
-      - name: Upload results (junit, Allure, traces, videos)
+      - name: Upload results (junit, traces, videos)
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

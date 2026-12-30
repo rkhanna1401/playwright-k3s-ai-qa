@@ -1,4 +1,4 @@
-# 0003. k3s (through k3d) as the Kubernetes target, EKS optional
+# 0003. k3s (through k3d) as the Kubernetes target
 
 - Status: Accepted
 - Date: 2026-12-18
@@ -15,8 +15,6 @@ Windows or macOS hosts. Managed cloud clusters bill for the control plane while 
   The same `deploy/k3d/cluster.yaml` creates the cluster on a workstation with Docker and on GitHub-hosted
   `ubuntu-latest` runners.
 - Deploy everything with **Helm** (`deploy/helm/qa-stack`), so the cluster is only a target.
-- Treat **Amazon EKS** as an optional target, created with `eksctl` from a manual workflow that always deletes
-  the cluster in an `always()` step. Not part of the default pipeline.
 
 ## Options considered
 
@@ -25,11 +23,11 @@ Windows or macOS hosts. Managed cloud clusters bill for the control plane while 
 | k3d (k3s in Docker) | Cluster in about 30 s; runs anywhere Docker runs; free on hosted runners | Single host; not a multi-node cloud |
 | kind | Widely used in CI | Not k3s; heavier footprint |
 | Rancher Desktop | Runs k3s natively | Replaces the workstation's container runtime |
-| EKS | Real cloud, node autoscaling | Idle control-plane cost; about 15 min to create |
+| Managed cloud cluster (EKS, GKE, AKS) | Real cloud, node autoscaling | Idle control-plane cost; about 15 min to create |
 
 ## Consequences
 
 - No cloud cost for development and CI on public repositories.
 - Local runs are limited by host resources: keep shard counts small locally, larger in CI.
-- The Helm chart must not depend on k3s-only features, so it also installs on EKS.
+- The Helm chart uses no k3s-only features, so it also installs on a managed cluster.
 - Required tools: Docker, `k3d`, `kubectl`, `helm` (versions in the README).
