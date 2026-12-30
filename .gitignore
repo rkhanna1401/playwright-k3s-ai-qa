@@ -30,6 +30,3 @@ Thumbs.db
 # Personal local notes (cluster commands etc.), never published
 notes/
 
-# Personal AI-assistant instructions; AGENTS.md is the shared, tool-neutral guide
-CLAUDE.md
-.claude/settings.local.json
